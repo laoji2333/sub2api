@@ -1073,6 +1073,8 @@ export default {
     custom: 'Custom',
     startDate: 'Start Date',
     endDate: 'End Date',
+    startTime: 'Start time',
+    endTime: 'End time (exclusive)',
     apply: 'Apply',
     selectDateRange: 'Select date range'
   },

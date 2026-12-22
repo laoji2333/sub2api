@@ -311,6 +311,25 @@ func TestUsageHandlerCreateCleanupTaskWithLegacyStream(t *testing.T) {
 	require.True(t, *created.Filters.Stream)
 }
 
+func TestUsageHandlerCreateCleanupTaskMinuteRange(t *testing.T) {
+	repo := &cleanupRepoStub{}
+	cfg := &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: true, MaxRangeDays: 31}}
+	router := setupCleanupRouter(service.NewUsageCleanupService(repo, nil, nil, cfg), 99)
+	body := []byte(`{"start_date":"2026-12-22T09:15","end_date":"2026-12-22T10:30","timezone":"UTC"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/usage/cleanup-tasks", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	require.Len(t, repo.created, 1)
+	filters := repo.created[0].Filters
+	require.Equal(t, time.Date(2026, 12, 22, 9, 15, 0, 0, time.UTC), filters.StartTime)
+	require.Equal(t, time.Date(2026, 12, 22, 10, 30, 0, 0, time.UTC).Add(-time.Microsecond), filters.EndTime)
+}
+
 func TestUsageHandlerCreateCleanupTaskSuccess(t *testing.T) {
 	repo := &cleanupRepoStub{}
 	cfg := &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: true, MaxRangeDays: 31}}

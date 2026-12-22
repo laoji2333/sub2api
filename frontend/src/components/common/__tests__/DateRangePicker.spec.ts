@@ -34,6 +34,52 @@ const formatLocalDate = (date: Date): string => {
 }
 
 describe('DateRangePicker', () => {
+  it('applies a custom local minute range and discards unapplied time changes', async () => {
+    const wrapper = mount(DateRangePicker, {
+      props: { withTime: true, startDate: '2026-01-02', endDate: '2026-01-02' },
+      global: { stubs: { Icon: true } }
+    })
+    await wrapper.get('.date-picker-trigger').trigger('click')
+    const [start, end] = wrapper.findAll<HTMLInputElement>('input[type="datetime-local"]')
+    expect([start.element.value, end.element.value]).toEqual(['2026-01-02T00:00', '2026-01-03T00:00'])
+    expect(start.element.step).toBe('60')
+    expect(end.element.step).toBe('60')
+    await start.setValue('2026-01-02T09:15')
+    await end.setValue('2026-01-02T09:15')
+    expect(wrapper.get('button.date-picker-apply').attributes('disabled')).toBeDefined()
+    await end.setValue('2026-01-02T10:30')
+    await wrapper.get('.date-picker-apply').trigger('click')
+    const range = { startDate: '2026-01-02T09:15', endDate: '2026-01-02T10:30' }
+    expect(wrapper.emitted('change')).toEqual([[{ ...range, preset: null }]])
+    await wrapper.setProps(range)
+    expect(wrapper.get('.date-picker-trigger').text()).toMatch(/09:15.*10:30/)
+    await wrapper.get('.date-picker-trigger').trigger('click')
+    await wrapper.get('input').setValue('2026-01-02T09:45')
+    await wrapper.get('.date-picker-trigger').trigger('click')
+    expect(wrapper.get('.date-picker-trigger').text()).toMatch(/09:15.*10:30/)
+    wrapper.unmount()
+  })
+
+  it('uses the current minute for the last 24 hours in time mode', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 22, 14, 37, 58))
+    const wrapper = mount(DateRangePicker, {
+      props: { withTime: true, startDate: '2026-12-22', endDate: '2026-12-22' },
+      global: { stubs: { Icon: true } }
+    })
+    try {
+      await wrapper.get('.date-picker-trigger').trigger('click')
+      await wrapper.findAll('.date-picker-preset').find(node => node.text() === 'Last 24 Hours')!.trigger('click')
+      await wrapper.get('.date-picker-apply').trigger('click')
+      expect(wrapper.emitted('change')?.[0]).toEqual([{
+        startDate: '2026-12-21T14:37', endDate: '2026-12-22T14:37', preset: 'last24Hours'
+      }])
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('uses last 24 hours as the default recognized preset', () => {
     const now = new Date()
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)

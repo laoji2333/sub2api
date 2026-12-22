@@ -49,6 +49,8 @@ func (s *userUsageRepoCapture) GetStatsWithFilters(ctx context.Context, filters 
 
 func (s *userUsageRepoCapture) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, accountID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]usagestats.TrendDataPoint, error) {
 	s.trendFilters = usagestats.UsageLogFilters{
+		StartTime:   &startTime,
+		EndTime:     &endTime,
 		UserID:      userID,
 		APIKeyID:    apiKeyID,
 		AccountID:   accountID,
@@ -67,6 +69,8 @@ func (s *userUsageRepoCapture) GetModelStatsWithFilters(ctx context.Context, sta
 
 func (s *userUsageRepoCapture) GetGroupStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, accountID, groupID int64, requestType *int16, stream *bool, billingType *int8) ([]usagestats.GroupStat, error) {
 	s.groupFilters = usagestats.UsageLogFilters{
+		StartTime:   &startTime,
+		EndTime:     &endTime,
 		UserID:      userID,
 		APIKeyID:    apiKeyID,
 		AccountID:   accountID,
@@ -92,6 +96,25 @@ func newUserUsageRequestTypeTestRouter(repo *userUsageRepoCapture) *gin.Engine {
 	router.GET("/usage/dashboard/models", handler.DashboardModels)
 	router.GET("/usage/dashboard/snapshot-v2", handler.DashboardSnapshotV2)
 	return router
+}
+
+func TestUserUsageMinuteRange(t *testing.T) {
+	repo := &userUsageRepoCapture{}
+	router := newUserUsageRequestTypeTestRouter(repo)
+	query := "?start_date=2026-12-22T09:15&end_date=2026-12-22T10:30&timezone=Asia/Shanghai&include_group_stats=true"
+	for _, path := range []string{"/usage", "/usage/stats", "/usage/dashboard/models", "/usage/dashboard/snapshot-v2"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path+query, nil))
+		require.Equal(t, http.StatusOK, rec.Code, path)
+		if path == "/usage/dashboard/models" || path == "/usage/dashboard/snapshot-v2" {
+			require.Contains(t, rec.Body.String(), `"end_date":"2026-12-22"`)
+		}
+	}
+	for _, filters := range []usagestats.UsageLogFilters{repo.listFilters, repo.statsFilters, repo.trendFilters, repo.groupFilters} {
+		require.Equal(t, int64(42), filters.UserID)
+		require.Equal(t, "2026-12-22T01:15:00Z", filters.StartTime.UTC().Format(time.RFC3339Nano))
+		require.Equal(t, "2026-12-22T02:30:00Z", filters.EndTime.UTC().Format(time.RFC3339Nano))
+	}
 }
 
 func TestUserUsageListRequestTypePriority(t *testing.T) {

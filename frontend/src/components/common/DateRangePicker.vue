@@ -21,7 +21,7 @@
     </button>
 
     <Transition name="date-picker-dropdown">
-      <div v-if="isOpen" class="date-picker-dropdown">
+      <div v-if="isOpen" class="date-picker-dropdown" :class="{ 'date-picker-timed': withTime }">
         <!-- Quick presets -->
         <div class="date-picker-presets">
           <button
@@ -38,35 +38,37 @@
 
         <!-- Custom date range inputs -->
         <div class="date-picker-custom">
-          <div class="date-picker-field">
-            <label class="date-picker-label">{{ t('dates.startDate') }}</label>
+          <label class="date-picker-field">
+            <span class="date-picker-label">{{ t(withTime ? 'dates.startTime' : 'dates.startDate') }}</span>
             <input
-              type="date"
+              :type="withTime ? 'datetime-local' : 'date'"
+              :step="withTime ? 60 : undefined"
               v-model="localStartDate"
-              :max="localEndDate || tomorrow()"
+              :max="localEndDate || maxDate()"
               class="date-picker-input"
               @change="onDateChange"
             />
-          </div>
-          <div class="date-picker-separator">
+          </label>
+          <div v-if="!withTime" class="date-picker-separator">
             <Icon name="arrowRight" size="sm" class="text-gray-400" />
           </div>
-          <div class="date-picker-field">
-            <label class="date-picker-label">{{ t('dates.endDate') }}</label>
+          <label class="date-picker-field">
+            <span class="date-picker-label">{{ t(withTime ? 'dates.endTime' : 'dates.endDate') }}</span>
             <input
-              type="date"
+              :type="withTime ? 'datetime-local' : 'date'"
+              :step="withTime ? 60 : undefined"
               v-model="localEndDate"
               :min="localStartDate"
-              :max="tomorrow()"
+              :max="maxDate()"
               class="date-picker-input"
               @change="onDateChange"
             />
-          </div>
+          </label>
         </div>
 
         <!-- Apply button -->
         <div class="date-picker-actions">
-          <button @click="apply" class="date-picker-apply">
+          <button type="button" @click="apply" :disabled="invalidRange" class="date-picker-apply">
             {{ t('dates.apply') }}
           </button>
         </div>
@@ -89,6 +91,7 @@ interface DatePreset {
 interface Props {
   startDate: string
   endDate: string
+  withTime?: boolean
 }
 
 interface Emits {
@@ -112,10 +115,10 @@ const today = () => formatDateToString(new Date())
 
 // Tomorrow's date - used for max date to handle timezone differences
 // When user is in a timezone behind the server, "today" on server might be "tomorrow" locally
-const tomorrow = () => {
+const maxDate = () => {
   const d = new Date()
   d.setDate(d.getDate() + 1)
-  return formatDateToString(d)
+  return formatDateToString(d) + (props.withTime ? 'T23:59' : '')
 }
 
 // Helper function to format date to YYYY-MM-DD using local timezone
@@ -125,6 +128,23 @@ const formatDateToString = (date: Date): string => {
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
+
+// A date-only range includes its last day. Show its exclusive end at the next midnight.
+const inputRange = (start: string, end: string) => {
+  if (!props.withTime) return { start, end }
+  if (start.length === 10) start += 'T00:00'
+  if (end.length === 10) {
+    const next = new Date(end + 'T00:00')
+    next.setDate(next.getDate() + 1)
+    end = formatDateToString(next) + 'T00:00'
+  }
+  return { start, end }
+}
+
+const invalidRange = computed(() => props.withTime && (
+  localStartDate.value.length !== 16 || localEndDate.value.length !== 16 ||
+  localStartDate.value >= localEndDate.value || localEndDate.value > maxDate()
+))
 
 const presets: DatePreset[] = [
   {
@@ -151,10 +171,8 @@ const presets: DatePreset[] = [
     getRange: () => {
       const end = new Date()
       const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-      return {
-        start: formatDateToString(start),
-        end: formatDateToString(end)
-      }
+      const format = (d: Date) => formatDateToString(d) + (props.withTime ? 'T' + d.toTimeString().slice(0, 5) : '')
+      return { start: format(start), end: format(end) }
     }
   },
   {
@@ -218,6 +236,12 @@ const displayValue = computed(() => {
   }
 
   if (localStartDate.value && localEndDate.value) {
+    if (props.withTime) {
+      const [start, from] = localStartDate.value.split('T')
+      const [end, to] = localEndDate.value.split('T')
+      const endLabel = start === end ? '' : formatDate(end) + ' '
+      return `${formatDate(start)} ${from} – ${endLabel}${to}`
+    }
     if (localStartDate.value === localEndDate.value) {
       return formatDate(localStartDate.value)
     }
@@ -237,8 +261,13 @@ const isPresetActive = (preset: DatePreset): boolean => {
   return activePreset.value === preset.value
 }
 
+const getPresetRange = (preset: DatePreset) => {
+  const { start, end } = preset.getRange()
+  return inputRange(start, end)
+}
+
 const selectPreset = (preset: DatePreset) => {
-  const range = preset.getRange()
+  const range = getPresetRange(preset)
   localStartDate.value = range.start
   localEndDate.value = range.end
   activePreset.value = preset.value
@@ -248,7 +277,7 @@ const onDateChange = () => {
   // Check if current dates match any preset
   activePreset.value = null
   for (const preset of presets) {
-    const range = preset.getRange()
+    const range = getPresetRange(preset)
     if (range.start === localStartDate.value && range.end === localEndDate.value) {
       activePreset.value = preset.value
       break
@@ -261,6 +290,7 @@ const toggle = () => {
 }
 
 const apply = () => {
+  if (invalidRange.value) return
   emit('update:startDate', localStartDate.value)
   emit('update:endDate', localEndDate.value)
   emit('change', {
@@ -283,36 +313,22 @@ const handleEscape = (event: KeyboardEvent) => {
   }
 }
 
+const syncRange = () => {
+  const range = inputRange(props.startDate, props.endDate)
+  localStartDate.value = range.start
+  localEndDate.value = range.end
+  onDateChange()
+}
+
+watch(() => [props.startDate, props.endDate, props.withTime], syncRange, { immediate: true })
 // Restore the applied range after dismissal, including parent updates from Apply.
 watch(isOpen, (open) => {
-  if (open) return
-  localStartDate.value = props.startDate
-  localEndDate.value = props.endDate
-  onDateChange()
+  if (!open) syncRange()
 }, { flush: 'post' })
-
-// Sync local state with props
-watch(
-  () => props.startDate,
-  (val) => {
-    localStartDate.value = val
-    onDateChange()
-  }
-)
-
-watch(
-  () => props.endDate,
-  (val) => {
-    localEndDate.value = val
-    onDateChange()
-  }
-)
 
 onMounted(() => {
   document.addEventListener('click', handleClickOutside)
   document.addEventListener('keydown', handleEscape)
-  // Initialize active preset detection
-  onDateChange()
 })
 
 onUnmounted(() => {
@@ -384,6 +400,18 @@ onUnmounted(() => {
   @apply flex items-end gap-2 p-3;
 }
 
+.date-picker-timed {
+  @apply w-full min-w-0 max-w-[320px] sm:w-[320px];
+}
+
+.date-picker-timed .date-picker-custom {
+  @apply flex-col items-stretch;
+}
+
+.date-picker-timed .date-picker-input {
+  @apply min-w-0;
+}
+
 .date-picker-field {
   @apply flex-1;
 }
@@ -422,6 +450,7 @@ onUnmounted(() => {
   @apply bg-primary-600 text-white;
   @apply hover:bg-primary-700;
   @apply transition-colors duration-150;
+  @apply disabled:cursor-not-allowed disabled:opacity-50;
 }
 
 /* Dropdown animation */

@@ -44,13 +44,6 @@ const messages: Record<string, string> = {
 	'common.no': 'No',
 }
 
-const formatLocalDate = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     usage: {
@@ -98,7 +91,8 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
-vi.mock('@/utils/format', () => ({
+vi.mock('@/utils/format', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/utils/format')>(),
   formatReasoningEffort: (value: string | null | undefined) => value ?? '-',
 }))
 
@@ -215,6 +209,52 @@ describe('admin UsageView route filters', () => {
     await flushPromises()
     expect(pagination.props('total')).toBe(37)
     expect(pagination.props('totalIsLowerBound')).toBe(false)
+  })
+
+  it('refreshes the rolling window at the current minute and preserves a custom range', async () => {
+    vi.setSystemTime(new Date(2026, 11, 22, 14, 37, 58))
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(65_000)
+    wrapper.vm.refreshData()
+    await flushPromises()
+    expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining({
+      start_date: '2026-12-21T14:39', end_date: '2026-12-22T14:39'
+    }))
+    wrapper.getComponent({ name: 'DateRangePicker' }).vm.$emit('change', {
+      startDate: '2026-12-21T23:59', endDate: '2026-12-22T00:00', preset: null
+    })
+    vi.advanceTimersByTime(60_000)
+    wrapper.vm.refreshData()
+    await flushPromises()
+    expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining({
+      start_date: '2026-12-21T23:59', end_date: '2026-12-22T00:00'
+    }))
+  })
+
+  it('passes the selected minutes to the list, stats, charts, errors and export', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    const picker = wrapper.getComponent({ name: 'DateRangePicker' })
+    expect(picker.props('withTime')).toBe(true)
+    const range = { start_date: '2026-12-22T09:15', end_date: '2026-12-22T10:30' }
+    picker.vm.$emit('change', { startDate: range.start_date, endDate: range.end_date, preset: null })
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining(range), expect.anything())
+    expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining(range))
+    expect(getModelStats).toHaveBeenLastCalledWith(expect.objectContaining(range))
+    expect(getSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ ...range, granularity: 'hour' }))
+
+    listErrorLogs.mockResolvedValueOnce({ items: [], total: 0 })
+    await (wrapper.vm as any).loadAdminErrors()
+    expect(listErrorLogs).toHaveBeenLastCalledWith(expect.objectContaining({
+      start_time: new Date(2026, 11, 22, 9, 15).toISOString(),
+      end_time: new Date(2026, 11, 22, 10, 30).toISOString()
+    }))
+    exportList.mockResolvedValueOnce({ items: [], total: 0 })
+    await (wrapper.vm as any).exportToExcel()
+    expect(exportList).toHaveBeenLastCalledWith(expect.objectContaining(range), expect.anything())
+    expect(saveAs).toHaveBeenLastCalledWith(expect.anything(), expect.not.stringContaining(':'))
   })
 
   it('shows the routed user while applying user_id to usage requests', async () => {
@@ -462,6 +502,7 @@ describe('admin UsageView distribution metric toggles', () => {
   })
 
   it('keeps model and group metric toggles independent without refetching chart data', async () => {
+    vi.setSystemTime(new Date(2026, 11, 22, 14, 37, 58))
     const wrapper = mount(UsageView, {
       global: {
         stubs: {
@@ -488,11 +529,9 @@ describe('admin UsageView distribution metric toggles', () => {
     await flushPromises()
 
     expect(getSnapshotV2).toHaveBeenCalledTimes(1)
-    const now = new Date()
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
     expect(getSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
-      start_date: formatLocalDate(yesterday),
-      end_date: formatLocalDate(now),
+      start_date: '2026-12-21T14:37',
+      end_date: '2026-12-22T14:37',
       granularity: 'hour'
     }))
 

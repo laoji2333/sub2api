@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
@@ -48,6 +49,34 @@ func newAdminUsageRequestTypeTestRouter(repo *adminUsageRepoCapture) *gin.Engine
 	router.GET("/admin/usage", handler.List)
 	router.GET("/admin/usage/stats", handler.Stats)
 	return router
+}
+
+func TestAdminUsageTimeRange(t *testing.T) {
+	for _, tt := range []struct{ start, end, wantStart, wantEnd string }{
+		{"2026-12-22T09:15", "2026-12-22T10:30", "2026-12-22T01:15:00Z", "2026-12-22T02:30:00Z"},
+		{"2026-12-21T23:59", "2026-12-22T00:00", "2026-12-21T15:59:00Z", "2026-12-21T16:00:00Z"},
+		{"2026-12-22", "2026-12-22", "2026-12-21T16:00:00Z", "2026-12-22T16:00:00Z"},
+	} {
+		t.Run(tt.start, func(t *testing.T) {
+			repo := &adminUsageRepoCapture{}
+			router := newAdminUsageRequestTypeTestRouter(repo)
+			query := "?start_date=" + tt.start + "&end_date=" + tt.end + "&timezone=Asia/Shanghai&nocache=1"
+			for _, path := range []string{"/admin/usage", "/admin/usage/stats"} {
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path+query, nil))
+				require.Equal(t, http.StatusOK, rec.Code)
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/"+query, nil)
+			start, end := parseTimeRange(c)
+			require.Equal(t, tt.wantStart, start.UTC().Format(time.RFC3339Nano))
+			require.Equal(t, tt.wantEnd, end.UTC().Format(time.RFC3339Nano))
+			for _, filters := range []usagestats.UsageLogFilters{repo.listFilters, repo.statsFilters} {
+				require.Equal(t, &start, filters.StartTime)
+				require.Equal(t, &end, filters.EndTime)
+			}
+		})
+	}
 }
 
 func TestAdminUsageListDistinguishesIdenticalFastAndExactTotals(t *testing.T) {

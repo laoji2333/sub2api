@@ -6,6 +6,7 @@ package timezone
 import (
 	"fmt"
 	"log"
+	"strings"
 	"time"
 	_ "time/tzdata" // 内置 IANA 时区回退库，确保在未安装 tzdata 的精简 Linux 发行版/容器中也能正常启动
 )
@@ -139,6 +140,20 @@ func ParseInUserLocation(layout, value, userTZ string) (time.Time, error) {
 		}
 	}
 	return time.ParseInLocation(layout, value, loc)
+}
+
+// ParseUsageBoundary parses a local date or minute for usage filters.
+// Date-only ends include the whole calendar day. Explicit minutes are exact
+// boundaries of [start, end) in the user's timezone, with seconds fixed at zero.
+func ParseUsageBoundary(value, userTZ string, end bool) (time.Time, error) {
+	if strings.Contains(value, "T") {
+		return ParseInUserLocation("2006-01-02T15:04", value, userTZ)
+	}
+	t, err := ParseInUserLocation(time.DateOnly, value, userTZ)
+	if err == nil && end {
+		t = t.AddDate(0, 0, 1)
+	}
+	return t, err
 }
 
 // NowInUserLocation returns the current time in the user's timezone.

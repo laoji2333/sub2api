@@ -217,6 +217,41 @@ describe('user UsageView', () => {
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
   })
 
+  it('keeps the same minute range for usage, charts and errors until reset', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 22, 14, 37, 58))
+    const wrapper = mountUsageView()
+    try {
+      await flushPromises()
+      const picker = wrapper.getComponent(DateRangePicker)
+      expect(picker.props('withTime')).toBe(true)
+      expect(getStats).toHaveBeenCalledWith(expect.objectContaining({
+        start_date: '2026-12-21T14:37', end_date: '2026-12-22T14:37',
+      }))
+      const click = (label: string) => wrapper.findAll('button').find(btn => btn.text() === label)!.trigger('click')
+      vi.setSystemTime(new Date(2026, 11, 22, 14, 43, 5))
+      await click('Refresh')
+      const rolling = { start_date: '2026-12-21T14:43', end_date: '2026-12-22T14:43' }
+      expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining(rolling))
+
+      const range = { start_date: '2026-12-21T23:59', end_date: '2026-12-22T00:01' }
+      picker.vm.$emit('change', { startDate: range.start_date, endDate: range.end_date, preset: null })
+      await flushPromises()
+      expect(query).toHaveBeenLastCalledWith(expect.objectContaining(range), expect.anything())
+      expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining(range))
+      expect(getDashboardModels).toHaveBeenLastCalledWith(expect.objectContaining(range))
+      expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ ...range, granularity: 'hour' }))
+      await click('Error records')
+      await click('Refresh')
+      expect(listMyErrorRequests).toHaveBeenLastCalledWith(expect.objectContaining(range))
+      await click('Reset')
+      expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining(rolling))
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('invalidates the summary when the key changes and recovers on refresh', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
@@ -510,7 +545,7 @@ describe('user UsageView', () => {
     await flushPromises()
 
     const datePicker = wrapper.findComponent(DateRangePicker)
-    datePicker.vm.$emit('change', { startDate: '2026-03-01', endDate: '2026-03-08', preset: null })
+    datePicker.vm.$emit('change', { startDate: '2026-03-01T09:15', endDate: '2026-03-08T10:30', preset: null })
     await flushPromises()
 
     let resolveFirstPage!: (value: typeof pageResponse) => void
@@ -532,7 +567,7 @@ describe('user UsageView', () => {
       await wrapper.findAll('button').find((button) => button.text() === 'Export CSV')!.trigger('click')
       const initialParams = { ...query.mock.calls[0][0] }
       expect(initialParams).toMatchObject({
-        page: 1, page_size: 1000, start_date: '2026-03-01', end_date: '2026-03-08',
+        page: 1, page_size: 1000, start_date: '2026-03-01T09:15', end_date: '2026-03-08T10:30',
         sort_by: 'created_at', sort_order: 'desc',
       })
 
@@ -554,7 +589,7 @@ describe('user UsageView', () => {
 
       const exportCalls = query.mock.calls.filter((call) => call.length === 1)
       expect.soft(exportCalls).toEqual([[initialParams], [{ ...initialParams, page: 2 }]])
-      expect.soft(filename).toBe('usage_2026-03-01_to_2026-03-08.csv')
+      expect.soft(filename).toBe('usage_2026-03-01T09-15_to_2026-03-08T10-30.csv')
       expect(showSuccess).toHaveBeenCalledWith('Export success')
       expect(showError).not.toHaveBeenCalled()
     } finally {
